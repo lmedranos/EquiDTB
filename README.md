@@ -20,34 +20,73 @@ The quantum-mechanical property data used to train the EquiDTB models can be dow
 ## Computing with EquiDTB framework
 
 ### Installation
-Install MACE following the instructions in [MACE GitHub](https://github.com/ACEsuit/mace?tab=readme-ov-file#installation).
-```bash
-pip install --upgrade pip
-pip install mace-torch
-```
-Install `DFTB+` code and `ASE` python package to combine the MACE and DFTB calculators. 
-```bash
-conda install -n equidtb mamba
-mamba install 'dftbplus=*=mpi_openmpi_*'
 
-# additional components like the dptools and the Python API
+The `environment.yml` file in this repository defines a complete, tested environment
+containing MACE, DFTB+ and ASE at the versions used to produce the published results.
+Create it with [conda](https://docs.conda.io) or [mamba](https://mamba.readthedocs.io):
 
-mamba install dftbplus-tools dftbplus-python
-conda install conda-forge::ase
+```bash
+git clone https://github.com/lmedranos/EquiDTB.git
+cd EquiDTB
+
+# mamba is considerably faster; `conda env create` works identically
+mamba env create -f environment.yml
+conda activate equidtb
 ```
-For more information regarding DFTB+ installation, you can visit [DFTB+ Recipes](https://dftbplus-recipes.readthedocs.io/en/latest/introduction.html).
+
+This installs `mace-torch`, `pytorch` (CPU), `ase`, `dftbplus` together with
+`dftbplus-tools` (dptools) and `dftbplus-python` (the DFTB+ Python API), and the
+packages needed by the scripts in `./Validations/`. For more information regarding
+DFTB+ installation, you can visit
+[DFTB+ Recipes](https://dftbplus-recipes.readthedocs.io/en/latest/introduction.html).
+
+Two files then have to be copied into the activated environment:
 
 > **Note1**: It is necessary to replace the `dftb.py` file from the **calculators** directory in the `ASE` package with the one provided in this repository (see `ase_calc_dftb.py`). This modified ASE-DFTB calculator includes the  reference values for Hubbard Derivatives.
 ```bash
-cp ase_calc_dftb.py /path/to/.conda/envs/qued/lib/python3.9/site-packages/ase/calculators/dftb.py
+cp ase_calc_dftb.py "$CONDA_PREFIX"/lib/python3.10/site-packages/ase/calculators/dftb.py
 ```
-> **Note2**: If you encounter any conflicts after installing these packages, you can check the package versions in the `environment.yml` file.
+> **Note2**: To run the S66x8 benchmark in `./Validations/dimers/`, copy the S66x8 wrapper **and** its data module into the **data** directory of the `ASE` package.
+```bash
+cp Validations/dimers/s66x8.py Validations/dimers/s66x8_data.py \
+   "$CONDA_PREFIX"/lib/python3.10/site-packages/ase/data/
+```
+
+The environment ships a serial (`nompi`) DFTB+ build, so `DFTB_COMMAND` is simply
+`$CONDA_PREFIX/bin/dftb+`; see [Setting up DFTB+ ASE calculator](#setting-up-dftb-ase-calculator)
+below. To use the MPI-parallel build instead, replace the `dftbplus` line in
+`environment.yml` with `dftbplus=24.1=mpi_openmpi_*`.
+
+<details>
+<summary>Installing manually, without the environment file</summary>
+
+If you prefer to add EquiDTB to an existing environment, install MACE following the
+instructions in [MACE GitHub](https://github.com/ACEsuit/mace?tab=readme-ov-file#installation),
+then add DFTB+ and ASE:
+
+```bash
+pip install --upgrade pip
+pip install mace-torch
+
+mamba install 'dftbplus=*=nompi_*' dftbplus-tools dftbplus-python
+mamba install conda-forge::ase
+```
+
+The two `cp` steps above are still required. Note that the validation scripts rely on
+`ase.neb` and `Atoms.set_calculator()`, which were removed in ASE 3.27, so pin
+`ase<=3.26`. If you encounter any conflicts after installing these packages, you can
+check the exact package versions in the `environment.yml` file.
+
+</details>
 
 ### Setting up DFTB+ ASE calculator
 The current version of EquiDTB models consider only C, N, O, and H elements. To run calculations using these models and ASE calculator, you should first download the Slater-Koster parameters corresponding to the 3ob set (visit [dft.org](https://dftb.org/parameters/download.html#)). Moreover, you must add the following environment variables to your shell (e.g., in .bashrc, .zshrc, or your job script), replacing the placeholder paths with your own installation paths:
 ```bash
-# Path to your DFTB+ executable (MPI-enabled if available)
-export DFTB_COMMAND='mpiexec -n 1 /path/to/dftb+/bin/dftb+'
+# Path to your DFTB+ executable.
+# Serial (nompi) build, as installed by environment.yml:
+export DFTB_COMMAND="$CONDA_PREFIX/bin/dftb+"
+# ... or, for an MPI-enabled build:
+# export DFTB_COMMAND='mpiexec -n 1 /path/to/dftb+/bin/dftb+'
 # Path to the DFTB+ parameter set (e.g., 3ob-3-1 directory)
 export DFTB_PREFIX='/path/to/slater-koster-files/3ob-3-1/'
 # Set number of OpenMP threads (must be 1 if running under MPI)
