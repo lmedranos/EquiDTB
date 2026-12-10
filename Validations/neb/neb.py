@@ -1,10 +1,10 @@
 import sys, os
-from ase.neb import NEB,NEBOptimizer, NEBTools
+from ase.mep.neb import NEB, NEBOptimizer, NEBTools
 from ase.optimize import BFGS, LBFGS, QuasiNewton
 import ase
 from ase import Atoms
 from ase.io import write, read
-from ase.calculators.dftb import Dftb
+from equidtb import Dftb
 from os import listdir
 import ase.calculators.mixing
 import numpy as np
@@ -73,7 +73,7 @@ for i in [0,-1]:
     opt = BFGS(images[i])
     opt.run(fmax = 0.001, steps = 2000)
 
-    images[i].set_calculator()
+    images[i].calc = None
 
 #you will need to have a different calculator per image
 # the first and last image are fixed, no calculator please

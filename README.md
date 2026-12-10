@@ -1,4 +1,4 @@
-[![paper-link](https://img.shields.io/badge/preprint-ChemRxiv-red.svg?style=flat-squar)](https://chemrxiv.org/engage/chemrxiv/article-details/68095e1d927d1c2e667c750a)
+[![paper-link](https://img.shields.io/badge/paper-PCCP-blue.svg?style=flat-square)](https://pubs.rsc.org/cp/article/28/6/3949/920072/Advancing-density-functional-tight-binding-method)
 # EquiDTB: Equivariant many-body $\Delta_{\rm TB}$ potentials for molecular simulations
 
 ## About
@@ -10,12 +10,25 @@ We introduce the EquiDTB framework, which leverages physics-inspired equivariant
 
 ## QM datasets
 
-The quantum-mechanical property data used to train the EquiDTB models can be downloaded from the ZENODO repository https://zenodo.org/records/17433999.
+The quantum-mechanical property data used to train the EquiDTB25 models can be downloaded from the ZENODO repository https://zenodo.org/records/17433999.
 
 ## EquiDTB models
 
-- EquiDTB25: trained on small molecules from QM7-X dataset.
-- EquiDTB26: trained on small molecules from QCML dataset.
+All models are built with [MACE](https://github.com/ACEsuit/mace) and trained on the difference
+between PBE0+MBD and DFTB energies and atomic forces. At run time the model is added to a DFTB+
+calculation (3ob parameters, MBD dispersion) through an ASE `SumCalculator`.
+
+| | **EquiDTB25** | **EquiDTB26** (recommended) |
+|---|---|---|
+| **Reference** | Medrano Sandonas *et al.*, [Phys. Chem. Chem. Phys. **28**, 3949-3962 (2026)](https://pubs.rsc.org/cp/article/28/6/3949/920072/Advancing-density-functional-tight-binding-method) | Hanna *et al.*, [arXiv:2609.16527](https://arxiv.org/abs/2609.16527) (2026) |
+| **Training data** | Small organic molecules from [QM7-X](https://www.nature.com/articles/s41597-021-00812-2) neutral, closed-shell molecules with up to 7 non-H atoms (4 to 23 atoms), about 4.1 million conformations | [QCML](https://www.nature.com/articles/s41597-025-04720-7) neutral, closed-shell molecules with up to 8 non-H atoms (2 to 37 atoms), about 5.7 million conformations |
+| **Elements** | H, C, N, O | H, C, N, O, Na, P, S, Cl |
+| **Reference level** | PBE0+MBD | PBE0+MBD |
+| **Architecture** | MACE | MACE |
+| **DFTB baseline** | `EquiDTB3`: DFTB3<br>`EquiDTB1`: non-self-consistent DFTB | DFTB3 |
+| **Model files** | `EquiDTB25/EquiDTB/EquiDTB3.model`<br>`EquiDTB25/EquiDTB/EquiDTB1.model` | `EquiDTB26/4M/DTB_qcml.model`<br>(smaller training sets in `EquiDTB26/{500k,1M,2M,3M}/`) |
+| **Force MAE, S66x8 dimers** | 0.52 kcal/mol/Å | 0.37 kcal/mol/Å |
+| **Force MAE, large flexible molecules (average)** | 0.62 kcal/mol/Å | 0.48 kcal/mol/Å |
 
 ## Computing with EquiDTB framework
 
@@ -35,22 +48,21 @@ conda activate equidtb
 ```
 
 This installs `mace-torch`, `pytorch` (CPU), `ase`, `dftbplus` together with
-`dftbplus-tools` (dptools) and `dftbplus-python` (the DFTB+ Python API), and the
-packages needed by the scripts in `./Validations/`. For more information regarding
+`dftbplus-tools` (dptools) and `dftbplus-python` (the DFTB+ Python API), the
+packages needed by the scripts in `./Validations/`, and this repository itself as the
+`equidtb` Python package (in editable mode, so keep the cloned repository in place). For more information regarding
 DFTB+ installation, you can visit
 [DFTB+ Recipes](https://dftbplus-recipes.readthedocs.io/en/latest/introduction.html).
 
-Two files then have to be copied into the activated environment:
+> **Note1**: Use the DFTB+ calculator from the `equidtb` package, `from equidtb import Dftb`,
+> rather than `ase.calculators.dftb.Dftb`. It is ASE's calculator, unmodified, except that
+> for DFTB3 (`Hamiltonian_ThirdOrderFull = 'Yes'`) it fills in the reference Hubbard
+> derivatives of the 3ob set for every element, so they need not be given by hand.
+> No files have to be copied into the `ASE` package.
 
-> **Note1**: It is necessary to replace the `dftb.py` file from the **calculators** directory in the `ASE` package with the one provided in this repository (see `ase_calc_dftb.py`). This modified ASE-DFTB calculator includes the  reference values for Hubbard Derivatives.
-```bash
-cp ase_calc_dftb.py "$CONDA_PREFIX"/lib/python3.10/site-packages/ase/calculators/dftb.py
-```
-> **Note2**: To run the S66x8 benchmark in `./Validations/dimers/`, copy the S66x8 wrapper **and** its data module into the **data** directory of the `ASE` package.
-```bash
-cp Validations/dimers/s66x8.py Validations/dimers/s66x8_data.py \
-   "$CONDA_PREFIX"/lib/python3.10/site-packages/ase/data/
-```
+> **Note2**: The scripts in `./Validations/` import helper modules that sit beside them
+> (e.g. `s66x8.py` and `s66x8_data.py` in `dimers/`), so run each one from its own
+> directory rather than from the repository root.
 
 The environment ships a serial (`nompi`) DFTB+ build, so `DFTB_COMMAND` is simply
 `$CONDA_PREFIX/bin/dftb+`; see [Setting up DFTB+ ASE calculator](#setting-up-dftb-ase-calculator)
@@ -70,48 +82,59 @@ pip install mace-torch
 
 mamba install 'dftbplus=*=nompi_*' dftbplus-tools dftbplus-python
 mamba install conda-forge::ase
+
+# from the repository root: installs the `equidtb` package
+pip install -e .
 ```
 
-The two `cp` steps above are still required. Note that the validation scripts rely on
-`ase.neb` and `Atoms.set_calculator()`, which were removed in ASE 3.27, so pin
-`ase<=3.26`. If you encounter any conflicts after installing these packages, you can
-check the exact package versions in the `environment.yml` file.
+ASE 3.23 or newer is required. If you encounter any conflicts after installing these
+packages, you can check the exact package versions in the `environment.yml` file.
 
 </details>
 
 ### Setting up DFTB+ ASE calculator
-The current version of EquiDTB models consider only C, N, O, and H elements. To run calculations using these models and ASE calculator, you should first download the Slater-Koster parameters corresponding to the 3ob set (visit [dft.org](https://dftb.org/parameters/download.html#)). Moreover, you must add the following environment variables to your shell (e.g., in .bashrc, .zshrc, or your job script), replacing the placeholder paths with your own installation paths:
+EquiDTB25 models cover H, C, N and O; EquiDTB26 models also cover Na, P, S and Cl. The models are used with the 3ob Slater-Koster parameter set. For convenience, a copy of the
+3ob-3-1 release (v3.1.0, from [dftbparams/3ob](https://github.com/dftbparams/3ob)) is included in
+[slako/3ob-3-1/](slako/3ob-3-1/). It is distributed under the CC BY-SA 4.0 license (see its
+`LICENSE` and `README` files), and publications using it must cite the 3ob references listed in
+[slako/3ob-3-1/README](slako/3ob-3-1/README). You must also add the following environment variables to your shell (e.g., in .bashrc, .zshrc, or your job script), replacing the placeholder paths with your own installation paths:
 ```bash
 # Path to your DFTB+ executable.
 # Serial (nompi) build, as installed by environment.yml:
 export DFTB_COMMAND="$CONDA_PREFIX/bin/dftb+"
 # ... or, for an MPI-enabled build:
 # export DFTB_COMMAND='mpiexec -n 1 /path/to/dftb+/bin/dftb+'
-# Path to the DFTB+ parameter set (e.g., 3ob-3-1 directory)
-export DFTB_PREFIX='/path/to/slater-koster-files/3ob-3-1/'
+# Path to the Slater-Koster parameter set (the copy shipped in this repository; keep the trailing slash)
+export DFTB_PREFIX='/path/to/EquiDTB/slako/3ob-3-1/'
 # Set number of OpenMP threads (must be 1 if running under MPI)
 export OMP_NUM_THREADS=1
 ```
 
 ### Single point calculation 
-This is a simple python script file that combines the developed `EquiDTB3 model` with the DFTB3 electronic components. We have also considered the flags related to many-body dispersion interactions; however, you can remove them if it is not required for your calculations.
+This is a simple python script that combines the `EquiDTB26` model with the DFTB3 electronic
+components. The pairwise repulsion is switched off (the 3ob polynomial repulsive potentials are
+zero), since the model replaces it. We have also included the flags for many-body dispersion
+interactions; however, you can remove them if they are not required for your calculations.
 ```python
-from ase.io import read, write
-from ase.calculators.dftb import Dftb
+from ase.io import read
+from equidtb import Dftb
 import ase.calculators.mixing
 
 # Load MACE calculator
 from mace.calculators import MACECalculator
-MLcalc = MACECalculator(model_path="/path/to/model/EquiDTB3.model", device='cpu', default_dtype="float32")
+MLcalc = MACECalculator(model_paths="/path/to/EquiDTB/EquiDTB26/4M/DTB_qcml.model", device='cpu', default_dtype="float32")
 
 # Read structure file
 atoms = read("xyz_file.xyz")
 
-# Load DFTB calculator with MBD
+# Load DFTB3 calculator with MBD
 DFTBcalc = Dftb(label='current_dftb',
                 atoms=atoms,
                 Hamiltonian_SCC = 'Yes',
+                Hamiltonian_SCCTolerance = '1E-6',
                 Hamiltonian_ThirdOrderFull = 'Yes',
+                Hamiltonian_HCorrection_ = 'Damping',
+                Hamiltonian_HCorrection_Exponent = 4.05,
                 Hamiltonian_PolynomialRepulsive_ = '',
                 Hamiltonian_PolynomialRepulsive_setForAll = '{Yes}',
                 Hamiltonian_Dispersion_ = 'MBD',
@@ -124,7 +147,7 @@ DFTBcalc = Dftb(label='current_dftb',
 # Mixing calculators
 QMMLcalc =  ase.calculators.mixing.SumCalculator([DFTBcalc,MLcalc])
 
-atoms.set_calculator(QMMLcalc)
+atoms.calc = QMMLcalc
 
 energy = atoms.get_total_energy()
 forces = atoms.get_forces()
@@ -133,7 +156,11 @@ print('Energy and forces in ASE')
 print('Energy = ', energy)
 print('Forces = ', forces)
 ```
-To run calculations using the `EquiDTB1 model`, you should change the settings only in the ASE-DFTB calculator,
+To use the EquiDTB25 models instead, change the model path and the DFTB settings:
+
+- **`EquiDTB3`** (`EquiDTB25/EquiDTB/EquiDTB3.model`): use the same calculator as above without the
+  two `Hamiltonian_HCorrection` lines.
+- **`EquiDTB1`** (`EquiDTB25/EquiDTB/EquiDTB1.model`): use non-self-consistent DFTB,
 ```python
 DFTBcalc = Dftb(label='current_dftb',
                 atoms=atoms,
@@ -148,6 +175,35 @@ DFTBcalc = Dftb(label='current_dftb',
                 ParserOptions_ParserVersion = '13')
 ```
 
+### Example: adenine-thymine base pair
+`examples/adenine_thymine.py` is a complete, runnable version of the above, applied to a case where
+standard DFTB fails: the hydrogen-bonded adenine-thymine Watson-Crick pair from the
+[S22 benchmark](https://doi.org/10.1039/B600027D). It computes the interaction energy with plain
+DFTB3/3ob, DFTB3/3ob + MBD (the same dispersion used by the EquiDTB models), the two EquiDTB25
+models (`EquiDTB1` and `EquiDTB3`) and `EquiDTB26`, and compares them with the CCSD(T) reference.
+Plain DFTB3 recovers only about half of the binding energy, and adding dispersion alone does not
+close the gap. The EquiDTB25 models reduce the error to about 1.6 kcal/mol, and EquiDTB26 agrees
+with CCSD(T) to within 0.1 kcal/mol. It takes a few seconds and is also a quick way to check your
+installation. With the environment variables from
+[Setting up DFTB+ ASE calculator](#setting-up-dftb-ase-calculator) exported, run
+```bash
+python examples/adenine_thymine.py
+```
+DFTB+ writes its input and output files to the current working directory. The output should be
+```
+== adenine-thymine Watson-Crick pair (30 atoms, S22 geometry) ==
+interaction energy E(A-T) - E(A) - E(T), kcal/mol
+
+DFTB3/3ob            :   -8.89   (error  +7.85)
+DFTB3/3ob + MBD      :  -11.55   (error  +5.19)
+EquiDTB25 (EquiDTB1) :  -15.14   (error  +1.60)
+EquiDTB25 (EquiDTB3) :  -15.06   (error  +1.68)
+EquiDTB26            :  -16.70   (error  +0.04)
+CCSD(T) reference    :  -16.74
+```
+MACE may first print a line saying that cuequivariance is not available; this is harmless
+on CPU. Small differences in the last digits are expected across machines.
+
 ### Validation benchmarks
 We have considered several challenging calculations to validate the performance of the EquiDTB models. Among them,
 
@@ -160,17 +216,29 @@ We have considered several challenging calculations to validate the performance 
 Reference data were computed using PBE0+MBD level, as implemented in the [FHI-aims code](https://fhi-aims.org). Python scripts and reference data to perform these validations can be found in the `./Validations/` folder.
 
 ## Citation
-If you use parts of the code please cite
+If you use parts of the code please cite the EquiDTB25 paper, and the QALPA paper if you use the
+EquiDTB26 models:
 ```
 @Article{equidtb,
 author ="Medrano Sandonas, Leonardo and Puleva, Mirela and Erarslan, Zekiye and Parra Payano, Ricardo and Stöhr, Martin and Cuniberti, Gianaurelio and Tkatchenko, Alexandre",
 title  ="Advancing density functional tight-binding method for large organic molecules through equivariant neural networks",
 journal  ="Phys. Chem. Chem. Phys.",
 year  ="2026",
-pages  ="-",
+volume  ="28",
+pages  ="3949-3962",
 publisher  ="The Royal Society of Chemistry",
 doi  ="10.1039/D6CP00038J",
 url  ="http://dx.doi.org/10.1039/D6CP00038J",
+}
+
+@misc{qalpa,
+author = {Hanna, Michael and Cremer, Julian and Erarslan, Zekiye and Medrano Sandonas, Leonardo},
+title = {{QALPA}: Property-guided diffusion modeling for efficient exploration of chemical spaces of flexible molecules},
+year = {2026},
+eprint = {2609.16527},
+archivePrefix = {arXiv},
+primaryClass = {physics.chem-ph},
+url = {https://arxiv.org/abs/2609.16527},
 }
 
 @article{stoehr20,

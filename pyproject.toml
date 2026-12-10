@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "equidtb"
+version = "0.1.0"
+description = "EquiDTB: equivariant many-body Delta_TB potentials for molecular simulations"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.9"
+dependencies = ["ase"]
+
+[tool.setuptools]
+# list the package explicitly: the repository root also holds model and
+# validation folders that must not be picked up by auto-discovery
+packages = ["equidtb"]

@@ -3,7 +3,7 @@ import logging
 import numpy as np
 from ase.io import read, write
 from os import environ, listdir, mkdir, chdir
-from ase.calculators.dftb import Dftb
+from equidtb import Dftb
 
 from ase.optimize import QuasiNewton, BFGS
 import ase.calculators.mixing
@@ -57,7 +57,7 @@ for iFile, fname in enumerate(flist):
     dyn = Langevin(
         atoms = atoms,
         temperature_K = 300,
-        friction = 2e-3
+        friction = 2e-3,
         timestep = 0.5*fs,
         fixcm = True, 
         logfile='md.log',

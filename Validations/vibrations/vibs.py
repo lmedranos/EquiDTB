@@ -7,7 +7,7 @@ from ase import Atoms
 import numpy as np
 from ase.optimize import QuasiNewton, BFGS
 from ase.vibrations import Vibrations
-from ase.calculators.dftb import Dftb
+from equidtb import Dftb
 import ase.calculators.mixing
 
 from mace.calculators import MACECalculator
@@ -18,7 +18,7 @@ xyz_pre = sys.argv[2]
 odir = sys.argv[3]
 
 folders = sorted(listdir(xyz_pre))
-chdir(ofile)
+chdir(odir)
 
 for xyzfile in folders:
   fname = xyzfile[:-4]

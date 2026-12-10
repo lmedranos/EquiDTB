@@ -5,8 +5,8 @@ import numpy as np
 import sys
 from ase.io import read, write
 from ase.db import connect
-from ase.data.s66x8 import s66x8
-from ase.calculators.dftb import Dftb
+from s66x8 import s66x8  # local module, next to this script
+from equidtb import Dftb
 from ase.units import Hartree, Bohr, kcal, mol
 from ase.io.extxyz import write_extxyz
 from ase import Atoms
