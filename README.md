@@ -8,10 +8,6 @@ We introduce the EquiDTB framework, which leverages physics-inspired equivariant
   <img src="images/toc2.png" alt="plot" width="80%"/>
 </p>
 
-## QM datasets
-
-The quantum-mechanical property data used to train the EquiDTB25 models can be downloaded from the ZENODO repository https://zenodo.org/records/17433999.
-
 ## EquiDTB models
 
 All models are built with [MACE](https://github.com/ACEsuit/mace) and trained on the difference
@@ -22,6 +18,7 @@ calculation (3ob parameters, MBD dispersion) through an ASE `SumCalculator`.
 |---|---|---|
 | **Reference** | Medrano Sandonas *et al.*, [Phys. Chem. Chem. Phys. **28**, 3949-3962 (2026)](https://pubs.rsc.org/cp/article/28/6/3949/920072/Advancing-density-functional-tight-binding-method) | Hanna *et al.*, [arXiv:2609.16527](https://arxiv.org/abs/2609.16527) (2026) |
 | **Training data** | Small organic molecules from [QM7-X](https://www.nature.com/articles/s41597-021-00812-2) neutral, closed-shell molecules with up to 7 non-H atoms (4 to 23 atoms), about 4.1 million conformations | [QCML](https://www.nature.com/articles/s41597-025-04720-7) neutral, closed-shell molecules with up to 8 non-H atoms (2 to 37 atoms), about 5.7 million conformations |
+| **Data download** | [Zenodo record 17433999](https://zenodo.org/records/17433999) | [Zenodo record 24957468](https://zenodo.org/records/24957468) |
 | **Elements** | H, C, N, O | H, C, N, O, Na, P, S, Cl |
 | **Reference level** | PBE0+MBD | PBE0+MBD |
 | **Architecture** | MACE | MACE |
