@@ -88,7 +88,7 @@ class EquiDTB(Calculator):
     Results
     -------
     energy, free_energy, forces: total EquiDTB values (DFTB + MACE).
-    charges: Mulliken charges from DFTB+ (not for EquiDTB1, which is non-SCC).
+    charges: Mulliken charges from DFTB+.
     energy_dftb, energy_ml, forces_dftb, forces_ml: the two contributions.
     """
 

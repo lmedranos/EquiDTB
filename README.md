@@ -12,7 +12,8 @@ We introduce the EquiDTB framework, which leverages physics-inspired equivariant
 
 All models are built with [MACE](https://github.com/ACEsuit/mace) and trained on the difference
 between PBE0+MBD and DFTB energies and atomic forces. At run time the model is added to a DFTB+
-calculation (3ob parameters, MBD dispersion) through an ASE `SumCalculator`.
+calculation (3ob parameters, MBD dispersion); the `EquiDTB` ASE calculator
+([see below](#equidtb-calculator)) does this for you.
 
 | | **EquiDTB25** | **EquiDTB26** (recommended) |
 |---|---|---|
@@ -51,11 +52,12 @@ packages needed by the scripts in `./Validations/`, and this repository itself a
 DFTB+ installation, you can visit
 [DFTB+ Recipes](https://dftbplus-recipes.readthedocs.io/en/latest/introduction.html).
 
-> **Note1**: Use the DFTB+ calculator from the `equidtb` package, `from equidtb import Dftb`,
-> rather than `ase.calculators.dftb.Dftb`. It is ASE's calculator, unmodified, except that
-> for DFTB3 (`Hamiltonian_ThirdOrderFull = 'Yes'`) it fills in the reference Hubbard
-> derivatives of the 3ob set for every element, so they need not be given by hand.
-> No files have to be copied into the `ASE` package.
+> **Note1**: The `equidtb` package provides the `EquiDTB` calculator and helper functions
+> described [below](#equidtb-calculator). If you build a DFTB+ calculator yourself, use
+> `from equidtb import Dftb` rather than `ase.calculators.dftb.Dftb`. It is ASE's calculator,
+> unmodified, except that for DFTB3 (`Hamiltonian_ThirdOrderFull = 'Yes'`) it fills in the
+> reference Hubbard derivatives of the 3ob set for every element, so they need not be given by
+> hand. No files have to be copied into the `ASE` package.
 
 > **Note2**: The scripts in `./Validations/` import helper modules that sit beside them
 > (e.g. `s66x8.py` and `s66x8_data.py` in `dimers/`), so run each one from its own
@@ -109,26 +111,55 @@ export OMP_NUM_THREADS=1
 
 ### EquiDTB calculator
 The `equidtb` package provides an ASE calculator, `EquiDTB`, that combines DFTB+ with an EquiDTB
-model. It loads the model file shipped with this repository together with the DFTB settings that
-model was trained with, so the two always match. It uses the Slater-Koster files in `$DFTB_PREFIX`,
-or the copy in `slako/3ob-3-1/` if that variable is not set. The package also has helper functions
-for geometry optimisation, molecular dynamics and vibrational modes.
+model. You choose the model by name; the calculator loads the model file shipped with this
+repository together with the DFTB settings that model was trained with, so the two always match.
+In all cases the pairwise repulsion of DFTB is switched off (the model replaces it) and MBD
+dispersion is included. The Slater-Koster files are taken from `$DFTB_PREFIX`, or from
+`slako/3ob-3-1/` if that variable is not set.
+```python
+from equidtb import EquiDTB
+
+calc = EquiDTB()                                  # EquiDTB26, 4M training set (recommended)
+calc = EquiDTB("EquiDTB26", size="1M")            # EquiDTB26 trained on fewer conformations
+calc = EquiDTB("EquiDTB3")                        # EquiDTB25 model with a DFTB3 baseline
+calc = EquiDTB("EquiDTB1")                        # EquiDTB25 model with a non-SCC DFTB baseline
+calc = EquiDTB(directory="dftb_run")              # where DFTB+ writes its files (default: .)
+calc = EquiDTB(Hamiltonian_MaxSCCIterations=2000) # extra DFTB+ keywords, in ASE style
+```
+`dftb_parameters("EquiDTB26")` returns the DFTB+ settings used for a model. Besides the energy and
+forces, the calculator stores the two contributions in `calc.results["energy_dftb"]` and
+`calc.results["energy_ml"]`, and the Mulliken charges from DFTB+.
+
+The package also provides helper functions that work on an ASE `Atoms` object with an EquiDTB
+calculator attached: `dtb_sp` (single point), `dtb_opt` (geometry optimisation), `dtb_md`
+(molecular dynamics) and `dtb_vibs` (vibrational modes).
+
+### Single point calculation
+```python
+from ase.io import read
+from equidtb import EquiDTB, dtb_sp
+
+atoms = read("xyz_file.xyz")
+atoms.calc = EquiDTB()
+
+res = dtb_sp(atoms)              # prints the energy, its DFTB and MACE parts, and the charges
+energy = res["energy"]           # eV
+forces = res["forces"]           # eV/A
+charges = res["charges"]         # Mulliken charges from DFTB+
+```
+Use `dtb_sp(atoms, verbose=False)` to skip the printout, and `output="sp.extxyz"` to save the
+structure together with its energy and forces.
+
+### Geometry optimisation, molecular dynamics and vibrational modes
 ```python
 from ase.io import read
 from equidtb import EquiDTB, dtb_opt, dtb_md, dtb_vibs
 
 atoms = read("xyz_file.xyz")
-atoms.calc = EquiDTB()                      # EquiDTB26 (4M); DFTB+ files go to the current directory
-# atoms.calc = EquiDTB("EquiDTB26", size="1M", directory="dftb_run")
-# atoms.calc = EquiDTB("EquiDTB3")          # EquiDTB25 models: "EquiDTB3" or "EquiDTB1"
-
-energy = atoms.get_potential_energy()       # eV, DFTB + MACE
-forces = atoms.get_forces()                 # eV/A
-charges = atoms.get_charges()               # Mulliken charges from DFTB+
-parts = atoms.calc.results["energy_dftb"], atoms.calc.results["energy_ml"]
+atoms.calc = EquiDTB()
 
 # geometry optimisation (BFGS, in place)
-dtb_opt(atoms, fmax=1e-3)
+dtb_opt(atoms, fmax=1e-3, trajectory="opt.traj")
 
 # molecular dynamics: same options and restart behaviour as Validations/md/mdrun.py
 dtb_md(atoms, steps=40000, directory="md_run", ensemble="nvt",   # or "nve"
@@ -138,79 +169,14 @@ dtb_md(atoms, steps=40000, directory="md_run", ensemble="nvt",   # or "nve"
 vib = dtb_vibs(atoms, directory="vib_run", modes_file="vib_run/modes.dat")
 vib.summary()
 ```
-Calling `dtb_md` again with the same `directory` continues the simulation from the last frame
-of `md_run/traj-md.traj`; raise `steps` to extend a finished run. Extra DFTB+ keywords can be
-passed to `EquiDTB` in ASE style, e.g. `EquiDTB(Hamiltonian_MaxSCCIterations=2000)`. The section
-below shows the same single point calculation set up by hand.
-
-### Single point calculation 
-This is a simple python script that combines the `EquiDTB26` model with the DFTB3 electronic
-components. The pairwise repulsion is switched off (the 3ob polynomial repulsive potentials are
-zero), since the model replaces it. We have also included the flags for many-body dispersion
-interactions; however, you can remove them if they are not required for your calculations.
-```python
-from ase.io import read
-from equidtb import Dftb
-import ase.calculators.mixing
-
-# Load MACE calculator
-from mace.calculators import MACECalculator
-MLcalc = MACECalculator(model_paths="/path/to/EquiDTB/EquiDTB26/4M/DTB_qcml.model", device='cpu', default_dtype="float32")
-
-# Read structure file
-atoms = read("xyz_file.xyz")
-
-# Load DFTB3 calculator with MBD
-DFTBcalc = Dftb(label='current_dftb',
-                atoms=atoms,
-                Hamiltonian_SCC = 'Yes',
-                Hamiltonian_SCCTolerance = '1E-6',
-                Hamiltonian_ThirdOrderFull = 'Yes',
-                Hamiltonian_HCorrection_ = 'Damping',
-                Hamiltonian_HCorrection_Exponent = 4.05,
-                Hamiltonian_PolynomialRepulsive_ = '',
-                Hamiltonian_PolynomialRepulsive_setForAll = '{Yes}',
-                Hamiltonian_Dispersion_ = 'MBD',
-                Hamiltonian_Dispersion_KGrid = '1 1 1',
-                Hamiltonian_Dispersion_Beta = 0.83, 
-                Hamiltonian_Dispersion_NOmegaGrid = 25,
-                Hamiltonian_Dispersion_ReferenceSet = 'ts',
-                ParserOptions_ParserVersion = '13')
-
-# Mixing calculators
-QMMLcalc =  ase.calculators.mixing.SumCalculator([DFTBcalc,MLcalc])
-
-atoms.calc = QMMLcalc
-
-energy = atoms.get_total_energy()
-forces = atoms.get_forces()
-
-print('Energy and forces in ASE')
-print('Energy = ', energy)
-print('Forces = ', forces)
-```
-To use the EquiDTB25 models instead, change the model path and the DFTB settings:
-
-- **`EquiDTB3`** (`EquiDTB25/EquiDTB/EquiDTB3.model`): use the same calculator as above without the
-  two `Hamiltonian_HCorrection` lines.
-- **`EquiDTB1`** (`EquiDTB25/EquiDTB/EquiDTB1.model`): use non-self-consistent DFTB,
-```python
-DFTBcalc = Dftb(label='current_dftb',
-                atoms=atoms,
-                Hamiltonian_SCC = 'No',
-                Hamiltonian_PolynomialRepulsive_ = '',
-                Hamiltonian_PolynomialRepulsive_setForAll = '{Yes}',
-                Hamiltonian_Dispersion_ = 'MBD',
-                Hamiltonian_Dispersion_KGrid = '1 1 1',
-                Hamiltonian_Dispersion_Beta = 0.83,
-                Hamiltonian_Dispersion_NOmegaGrid = 25,
-                Hamiltonian_Dispersion_ReferenceSet = 'ts',
-                ParserOptions_ParserVersion = '13')
-```
+`dtb_md` writes the trajectory (`traj-md.traj`), a log (`md.log`) and, once finished, an `.xyz`
+copy of the trajectory to `directory`. Calling it again with the same `directory` continues the
+simulation from the last frame of the trajectory; raise `steps` to extend a finished run.
+`dtb_vibs` returns an ASE `Vibrations` object (`vib.get_frequencies()`, `vib.write_jmol()`, ...).
 
 ### Example: adenine-thymine base pair
-`examples/adenine_thymine.py` is a complete, runnable version of the above, applied to a case where
-standard DFTB fails: the hydrogen-bonded adenine-thymine Watson-Crick pair from the
+`examples/adenine_thymine.py` is a complete, runnable example of a case where standard DFTB
+fails: the hydrogen-bonded adenine-thymine Watson-Crick pair from the
 [S22 benchmark](https://doi.org/10.1039/B600027D). It computes the interaction energy with plain
 DFTB3/3ob, DFTB3/3ob + MBD (the same dispersion used by the EquiDTB models), the two EquiDTB25
 models (`EquiDTB1` and `EquiDTB3`) and `EquiDTB26`, and compares them with the CCSD(T) reference.
@@ -222,7 +188,9 @@ installation. With the environment variables from
 ```bash
 python examples/adenine_thymine.py
 ```
-DFTB+ writes its input and output files to the current working directory. The output should be
+The EquiDTB models are set up with the `EquiDTB` calculator, and the plain DFTB3 references by
+hand. DFTB+ writes its files to the current working directory (plain DFTB3) and to the
+`equidtb1/`, `equidtb3/` and `equidtb26/` folders. The output should be
 ```
 == adenine-thymine Watson-Crick pair (30 atoms, S22 geometry) ==
 interaction energy E(A-T) - E(A) - E(T), kcal/mol

@@ -1,125 +1,89 @@
-import sys, os
-from ase.mep.neb import NEB, NEBOptimizer, NEBTools
-from ase.optimize import BFGS, LBFGS, QuasiNewton
-import ase
-from ase import Atoms
-from ase.io import write, read
-from equidtb import Dftb
-from os import listdir
-import ase.calculators.mixing
+"""Nudged elastic band (NEB) with an EquiDTB model.
+
+    python3 neb.py MODEL GUESS_DIR [--outdir DIR] [--fmax F] [--steps N]
+
+GUESS_DIR holds the initial guess of the path, one structure per file. The files
+are ordered by the number formed by the last three characters before a
+7-character extension, e.g. name_000.extxyz, name_030.extxyz, ..., name_180.extxyz
+(a torsion angle). The first and last structures are the end points.
+
+Steps:
+  1. all images are centred and rotated onto the first one,
+  2. the two end points are optimised (fmax 1e-3 eV/A),
+  3. the band is relaxed with ASE's NEBOptimizer (fmax --fmax, default 0.01 eV/A).
+
+Output in DIR (default: current directory):
+    pos-<i>.xyz       structure of image i along the converged path
+    energy-neb.dat    total energy (eV) of each image, one per line
+    dftb.*, ...       DFTB+ files of the last calculation
+
+The DFTB settings are those of EquiDTB26 (EquiDTB26/*/DTB_qcml.model), including
+the 3ob hydrogen correction. For an EquiDTB25 model (EquiDTB25/EquiDTB/EquiDTB3.model),
+change MODEL_TYPE below to 'EquiDTB3'.
+"""
+import argparse
+import os
+
 import numpy as np
 import rmsd
-import math
+from ase.io import read, write
+from ase.mep.neb import NEB, NEBOptimizer
+from ase.optimize import BFGS
+
+from equidtb import EquiDTB
+
+# Model the DFTB settings belong to: 'EquiDTB26', or 'EquiDTB3' / 'EquiDTB1' (EquiDTB25)
+MODEL_TYPE = 'EquiDTB26'
+# DFTB+ keywords added to, or overriding, the defaults of MODEL_TYPE
+DFTB_KWARGS = dict(Hamiltonian_MaxSCCIterations=2000)
+
 
 def get_ordered_molecules(path_to_folder):
-    
-    angles = []
-    list_of_names = listdir(path_to_folder)
-    for name in list_of_names:
-        tmp = name[0:-7]
-        angles.append(float(tmp[-3::]))
-    angles = np.array(angles)
-    sorted_a = np.argsort(angles)
-    sorted_list = [list_of_names[i] for i in sorted_a]
-    images = []
-    for name in sorted_list:
-        images.append(read(path_to_folder + name))
-    return images, angles
+    names = os.listdir(path_to_folder)
+    angles = np.array([float(name[:-7][-3:]) for name in names])
+    order = np.argsort(angles)
+    images = [read(os.path.join(path_to_folder, names[i])) for i in order]
+    return images, angles[order]
 
-from mace.calculators import MACECalculator
 
-MLcalc = MACECalculator(model_path=sys.argv[1], device='cpu', default_dtype="float32")
+p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+p.add_argument("model", help="EquiDTB model file, e.g. EquiDTB26/4M/DTB_qcml.model")
+p.add_argument("guess_dir", help="directory with the initial guess of the path, one file per image")
+p.add_argument("--outdir", default=".", help="where the output is written (default: .)")
+p.add_argument("--fmax", type=float, default=0.01,
+               help="NEB convergence criterion, eV/A (default 0.01)")
+p.add_argument("--steps", type=int, default=4000, help="maximum NEB steps (default 4000)")
+args = p.parse_args()
 
-path_to_folder = sys.argv[2]
+# one calculator for all images: the images are evaluated one after the other, and
+# the MACE model is loaded only once
+calc = EquiDTB(MODEL_TYPE, model_path=args.model, directory=args.outdir, **DFTB_KWARGS)
 
-#get images and angles 
-images, angles = get_ordered_molecules(path_to_folder)
+images, angles = get_ordered_molecules(args.guess_dir)
 
-#get the position of the first image
-pos_old = images[0].get_positions()
-
-#recenter all the others based on this
-for i in range(0,len(images)):    
-    image = images[i]
+# centre all images and rotate them onto the first one
+pos_ref = images[0].get_positions()
+for image in images:
     pos = image.get_positions()
     pos = pos - rmsd.centroid(pos)
-    rotation = rmsd.quaternion_rotate(pos, pos_old)
-    pos = pos@rotation
-    images[i].set_positions(pos)
+    image.set_positions(pos @ rmsd.quaternion_rotate(pos, pos_ref))
 
-#for initial and final we reoptimize with the constraint before the neb optimization
-for i in [0,-1]:
-
-    DFTBcalc = Dftb(label='current_dftb',
-                atoms=images[i],
-                Hamiltonian_SCC = 'Yes',
-                Hamiltonian_MaxSCCIterations = '2000',
-#                Hamiltonian_Filling = ' Fermi{ Temperature[K]= 50 }',
-                Hamiltonian_ThirdOrderFull = 'Yes',
-                Hamiltonian_SCCTolerance = '1E-6',
-                Hamiltonian_HCorrection_ = 'Damping',
-                Hamiltonian_HCorrection_Exponent = 4.05,
-                Hamiltonian_PolynomialRepulsive_ = '',
-                Hamiltonian_PolynomialRepulsive_setForAll = '{Yes}',
-                Hamiltonian_Dispersion_ = 'MBD',
-                Hamiltonian_Dispersion_KGrid = '1 1 1',
-                Hamiltonian_Dispersion_Beta = 0.83, 
-                Hamiltonian_Dispersion_NOmegaGrid = 25,
-                Hamiltonian_Dispersion_ReferenceSet = 'ts',
-                ParserOptions_ParserVersion = '13')
-
-    calc =  ase.calculators.mixing.SumCalculator([DFTBcalc,MLcalc])
-
+# optimise the end points before the NEB
+for i in (0, -1):
     images[i].calc = calc
+    BFGS(images[i]).run(fmax=0.001, steps=2000)
+    images[i].calc = None          # the end points are fixed during the NEB
 
-    opt = BFGS(images[i])
-    opt.run(fmax = 0.001, steps = 2000)
+for image in images[1:-1]:
+    image.calc = calc
 
-    images[i].calc = None
+neb = NEB(images, remove_rotation_and_translation=True, allow_shared_calculator=True)
+NEBOptimizer(neb).run(fmax=args.fmax, steps=args.steps)
 
-#you will need to have a different calculator per image
-# the first and last image are fixed, no calculator please
-for i in range(1,len(images)-1):
-
-    DFTBcalc = Dftb(label='current_dftb',
-                atoms=images[i],
-                Hamiltonian_SCC = 'Yes',
-                Hamiltonian_MaxSCCIterations = '2000',
-#                Hamiltonian_Filling = ' Fermi{ Temperature[K]= 50 }',
-                Hamiltonian_ThirdOrderFull = 'Yes',
-                Hamiltonian_SCCTolerance = '1E-6',
-                Hamiltonian_HCorrection_ = 'Damping',
-                Hamiltonian_HCorrection_Exponent = 4.05,
-                Hamiltonian_PolynomialRepulsive_ = '',
-                Hamiltonian_PolynomialRepulsive_setForAll = '{Yes}',
-                Hamiltonian_Dispersion_ = 'MBD',
-                Hamiltonian_Dispersion_KGrid = '1 1 1',
-                Hamiltonian_Dispersion_Beta = 0.83, 
-                Hamiltonian_Dispersion_NOmegaGrid = 25,
-                Hamiltonian_Dispersion_ReferenceSet = 'ts',
-                ParserOptions_ParserVersion = '13')
-
-    calc =  ase.calculators.mixing.SumCalculator([DFTBcalc,MLcalc])
-
-    images[i].calc = calc
-
-#define the neb object with the list of molecules (list of Atoms objects) 
-neb = NEB(images, remove_rotation_and_translation=True)
-
-#define the optimizer for the NEB
-optimizer = NEBOptimizer(neb)
-#optimizer = BFGS(neb)
-
-#run the optimization
-optimizer.run(fmax = 0.01, steps = 4000)
-
-#plot the energy curve, we need to add a calculator also to initial and final geometry
-images[0].set_calculator(calc)
-images[-1].set_calculator(calc)
-
-o1 = open('energy-neb.dat', 'w')
-for ii, image in enumerate(images):
-    ener = float(image.get_total_energy())
-    write('pos-'+str(ii)+'.xyz', image, format='xyz')
-    o1.write("{:>24}".format(ener) + "\n")
-
+# energies along the converged path
+os.makedirs(args.outdir, exist_ok=True)
+with open(os.path.join(args.outdir, "energy-neb.dat"), "w") as f:
+    for i, image in enumerate(images):
+        image.calc = calc
+        f.write(f"{image.get_potential_energy():>24}\n")
+        write(os.path.join(args.outdir, f"pos-{i}.xyz"), image, format="xyz")
