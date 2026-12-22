@@ -59,9 +59,9 @@ DFTB+ installation, you can visit
 > reference Hubbard derivatives of the 3ob set for every element, so they need not be given by
 > hand. No files have to be copied into the `ASE` package.
 
-> **Note2**: The scripts in `./Validations/` import helper modules that sit beside them
-> (e.g. `s66x8.py` and `s66x8_data.py` in `dimers/`), so run each one from its own
-> directory rather than from the repository root.
+> **Note2**: The scripts in `./Validations/` use the `EquiDTB` calculator and can be run from
+> any directory; each writes its output to an output folder given on the command line. Run a
+> script with `-h` to see its arguments and options.
 
 The environment ships a serial (`nompi`) DFTB+ build, so `DFTB_COMMAND` is simply
 `$CONDA_PREFIX/bin/dftb+`; see [Setting up DFTB+ ASE calculator](#setting-up-dftb-ase-calculator)
