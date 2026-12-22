@@ -1,10 +1,11 @@
-"""Geometry optimisation, molecular dynamics and vibrational modes with EquiDTB.
+"""Single points, geometry optimisation, molecular dynamics and vibrational modes with EquiDTB.
 
 All functions work on an ase.Atoms object whose calculator is set, normally
 ``atoms.calc = EquiDTB(...)``, but any ASE calculator works.
 
-    from equidtb import EquiDTB, dtb_opt, dtb_md, dtb_vibs
+    from equidtb import EquiDTB, dtb_sp, dtb_opt, dtb_md, dtb_vibs
     atoms.calc = EquiDTB()
+    res = dtb_sp(atoms)
     dtb_opt(atoms)
     dtb_md(atoms, steps=40000, directory="md_run", ensemble="nvt")
     vib = dtb_vibs(atoms); vib.summary()
@@ -12,6 +13,8 @@ All functions work on an ase.Atoms object whose calculator is set, normally
 import json
 import os
 import warnings
+
+import numpy as np
 
 from ase.io import write
 from ase.io.trajectory import Trajectory
@@ -22,6 +25,41 @@ from ase.md.verlet import VelocityVerlet
 from ase.optimize import BFGS
 from ase.units import fs
 from ase.vibrations import Vibrations
+
+
+def dtb_sp(atoms, verbose=True, output=None):
+    """Single point calculation: energy, forces and (if available) Mulliken charges.
+
+    Returns a dict with
+        energy       total energy (eV)
+        forces       (N, 3) array (eV/A)
+        fmax         largest force on an atom (eV/A)
+        charges      Mulliken charges from DFTB+ (if the calculator provides them)
+        energy_dftb, energy_ml   DFTB and MACE Delta_TB contributions (EquiDTB only)
+    If `verbose`, prints a short summary. If `output` is given, writes the structure
+    with its energy and forces (and charges) to that file, e.g. 'sp.extxyz'.
+    """
+    res = dict(energy=atoms.get_potential_energy(), forces=atoms.get_forces())
+    res['fmax'] = float(np.sqrt((res['forces'] ** 2).sum(axis=1)).max())
+    results = atoms.calc.results
+    if 'charges' in results:
+        res['charges'] = results['charges']
+    for key in ('energy_dftb', 'energy_ml'):
+        if key in results:
+            res[key] = results[key]
+    if verbose:
+        print(f"{atoms.get_chemical_formula()}: E = {res['energy']:.6f} eV", end='')
+        if 'energy_dftb' in res:
+            print(f"  (DFTB {res['energy_dftb']:.6f}, MACE Delta_TB {res['energy_ml']:.6f})",
+                  end='')
+        print(f", max force = {res['fmax']:.4f} eV/A")
+        if 'charges' in res:
+            print("Mulliken charges: " + ", ".join(
+                f"{s}{i} {q:+.4f}" for i, (s, q) in
+                enumerate(zip(atoms.get_chemical_symbols(), res['charges']))))
+    if output is not None:
+        write(output, atoms)
+    return res
 
 
 def dtb_opt(atoms, fmax=1e-3, steps=4000, optimizer=BFGS, trajectory=None, logfile='-'):

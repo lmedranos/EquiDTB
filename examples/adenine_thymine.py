@@ -18,10 +18,10 @@ Usage (with the `equidtb` environment active):
     export OMP_NUM_THREADS=1
     python examples/adenine_thymine.py
 
-DFTB+ writes its input and output files to the current working directory.
+DFTB+ writes its input and output files to the current working directory (plain
+DFTB3) and to the equidtb1/, equidtb3/ and equidtb26/ folders (EquiDTB models).
 """
 import os, sys, warnings
-from pathlib import Path
 
 for var in ("DFTB_COMMAND", "DFTB_PREFIX"):
     if not os.environ.get(var):
@@ -30,16 +30,9 @@ for var in ("DFTB_COMMAND", "DFTB_PREFIX"):
 warnings.filterwarnings("ignore")
 from ase.data import s22
 from ase.units import kcal, mol
-from ase.calculators.mixing import SumCalculator
-from mace.calculators import MACECalculator
-from equidtb import Dftb
+from equidtb import Dftb, EquiDTB
 
-REPO = Path(__file__).resolve().parent.parent
-MODEL_25_1 = REPO / "EquiDTB25" / "EquiDTB" / "EquiDTB1.model"
-MODEL_25_3 = REPO / "EquiDTB25" / "EquiDTB" / "EquiDTB3.model"
-MODEL_26 = REPO / "EquiDTB26" / "4M" / "DTB_qcml.model"
-
-# DFTB3/3ob with the 3ob hydrogen correction
+# Plain DFTB3/3ob reference calculations, set up by hand
 DFTB3 = dict(Hamiltonian_SCC='Yes', Hamiltonian_SCCTolerance='1E-6',
              Hamiltonian_ThirdOrderFull='Yes',
              Hamiltonian_HCorrection_='Damping', Hamiltonian_HCorrection_Exponent=4.05,
@@ -47,28 +40,19 @@ DFTB3 = dict(Hamiltonian_SCC='Yes', Hamiltonian_SCCTolerance='1E-6',
 MBD = dict(Hamiltonian_Dispersion_='MBD', Hamiltonian_Dispersion_KGrid='1 1 1',
            Hamiltonian_Dispersion_Beta=0.83, Hamiltonian_Dispersion_NOmegaGrid=25,
            Hamiltonian_Dispersion_ReferenceSet='ts')
-# EquiDTB baselines: DFTB without pairwise repulsion (the 3ob polynomial
-# repulsive potentials are zero), plus MBD dispersion
-NOREP = dict(Hamiltonian_PolynomialRepulsive_='',
-             Hamiltonian_PolynomialRepulsive_setForAll='{Yes}')
-EQUIDTB26 = dict(DFTB3, **MBD, **NOREP)                        # DFTB3 + 3ob H-correction
-EQUIDTB3 = {k: v for k, v in EQUIDTB26.items()                 # DFTB3, no H-correction
-            if not k.startswith('Hamiltonian_HCorrection')}
-EQUIDTB1 = dict(Hamiltonian_SCC='No', **MBD, **NOREP,          # non-SCC DFTB
-                ParserOptions_ParserVersion='13')
 
+# EquiDTB models: the EquiDTB calculator loads each model with the DFTB settings it
+# was trained with (no pairwise repulsion, MBD, and the model's DFTB baseline)
+equidtb1 = EquiDTB("EquiDTB1", directory="equidtb1")      # EquiDTB25, non-SCC DFTB baseline
+equidtb3 = EquiDTB("EquiDTB3", directory="equidtb3")      # EquiDTB25, DFTB3 baseline
+equidtb26 = EquiDTB("EquiDTB26", directory="equidtb26")   # EquiDTB26 (4M), DFTB3 + H-correction
 
-def mace(model):
-    return MACECalculator(model_paths=str(model), device="cpu", default_dtype="float32")
-
-
-ml_25_1, ml_25_3, ml_26 = mace(MODEL_25_1), mace(MODEL_25_3), mace(MODEL_26)
 METHODS = {
     "DFTB3/3ob":            lambda a: Dftb(label="dftb3", atoms=a, **DFTB3),
     "DFTB3/3ob + MBD":      lambda a: Dftb(label="dftb3_mbd", atoms=a, **DFTB3, **MBD),
-    "EquiDTB25 (EquiDTB1)": lambda a: SumCalculator([Dftb(label="equidtb1", atoms=a, **EQUIDTB1), ml_25_1]),
-    "EquiDTB25 (EquiDTB3)": lambda a: SumCalculator([Dftb(label="equidtb3", atoms=a, **EQUIDTB3), ml_25_3]),
-    "EquiDTB26":            lambda a: SumCalculator([Dftb(label="equidtb26", atoms=a, **EQUIDTB26), ml_26]),
+    "EquiDTB25 (EquiDTB1)": lambda a: equidtb1,
+    "EquiDTB25 (EquiDTB3)": lambda a: equidtb3,
+    "EquiDTB26":            lambda a: equidtb26,
 }
 
 
