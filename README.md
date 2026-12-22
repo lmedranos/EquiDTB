@@ -107,6 +107,42 @@ export DFTB_PREFIX='/path/to/EquiDTB/slako/3ob-3-1/'
 export OMP_NUM_THREADS=1
 ```
 
+### EquiDTB calculator
+The `equidtb` package provides an ASE calculator, `EquiDTB`, that combines DFTB+ with an EquiDTB
+model. It loads the model file shipped with this repository together with the DFTB settings that
+model was trained with, so the two always match. It uses the Slater-Koster files in `$DFTB_PREFIX`,
+or the copy in `slako/3ob-3-1/` if that variable is not set. The package also has helper functions
+for geometry optimisation, molecular dynamics and vibrational modes.
+```python
+from ase.io import read
+from equidtb import EquiDTB, dtb_opt, dtb_md, dtb_vibs
+
+atoms = read("xyz_file.xyz")
+atoms.calc = EquiDTB()                      # EquiDTB26 (4M); DFTB+ files go to the current directory
+# atoms.calc = EquiDTB("EquiDTB26", size="1M", directory="dftb_run")
+# atoms.calc = EquiDTB("EquiDTB3")          # EquiDTB25 models: "EquiDTB3" or "EquiDTB1"
+
+energy = atoms.get_potential_energy()       # eV, DFTB + MACE
+forces = atoms.get_forces()                 # eV/A
+charges = atoms.get_charges()               # Mulliken charges from DFTB+
+parts = atoms.calc.results["energy_dftb"], atoms.calc.results["energy_ml"]
+
+# geometry optimisation (BFGS, in place)
+dtb_opt(atoms, fmax=1e-3)
+
+# molecular dynamics: same options and restart behaviour as Validations/md/mdrun.py
+dtb_md(atoms, steps=40000, directory="md_run", ensemble="nvt",   # or "nve"
+       temperature=300, timestep=0.5, friction=2e-3, loginterval=4, optimize=True)
+
+# vibrational modes (tight optimisation, then finite differences as in Validations/vibrations/vibs.py)
+vib = dtb_vibs(atoms, directory="vib_run", modes_file="vib_run/modes.dat")
+vib.summary()
+```
+Calling `dtb_md` again with the same `directory` continues the simulation from the last frame
+of `md_run/traj-md.traj`; raise `steps` to extend a finished run. Extra DFTB+ keywords can be
+passed to `EquiDTB` in ASE style, e.g. `EquiDTB(Hamiltonian_MaxSCCIterations=2000)`. The section
+below shows the same single point calculation set up by hand.
+
 ### Single point calculation 
 This is a simple python script that combines the `EquiDTB26` model with the DFTB3 electronic
 components. The pairwise repulsion is switched off (the 3ob polynomial repulsive potentials are

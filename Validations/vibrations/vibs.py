@@ -1,76 +1,75 @@
-import sys
+"""Vibrational modes with an EquiDTB model, for every molecule in a folder.
+
+    python3 vibs.py MODEL XYZ_DIR OUTDIR [--no-optimize] [--fmax F] [--delta D] [--nfree N]
+
+A command-line wrapper around equidtb.dtb_vibs. Each molecule XYZ_DIR/<name>.xyz
+is optimised tightly (fmax 1e-4 eV/A by default) and its harmonic modes are
+computed by finite differences (displacement 0.01 A, 4 points per coordinate).
+
+The DFTB settings are those of EquiDTB26 (EquiDTB26/*/DTB_qcml.model), including
+the 3ob hydrogen correction. For an EquiDTB25 model (EquiDTB25/EquiDTB/EquiDTB3.model),
+change MODEL_TYPE below to 'EquiDTB3'.
+
+Output in OUTDIR/<name>/:
+    opt-mol.traj, opt-mol.log   geometry optimisation (unless --no-optimize)
+    opt-<name>.xyz              optimised geometry
+    modes-<name>.dat            name and total energy (eV), then one line per mode:
+                                energy (eV) and frequency (cm^-1), real and imaginary parts
+    vib.xyz                     normal modes for visualisation (Jmol format)
+    vib/                        forces of the displaced geometries (cache)
+    dftb.*, dftb_in.hsd, ...    DFTB+ files of the last calculation
+
+Molecules that already have modes-<name>.dat are skipped. An interrupted molecule
+restarts from its input geometry and reuses the cached displacements.
+"""
+import argparse
 import os
-from os import path
-from ase.io import read, write
-from os import environ, listdir, mkdir, chdir, system, remove
-from ase import Atoms
-import numpy as np
-from ase.optimize import QuasiNewton, BFGS
-from ase.vibrations import Vibrations
-from equidtb import Dftb
-import ase.calculators.mixing
+import traceback
 
-from mace.calculators import MACECalculator
+from ase.io import read
 
-MLcalc = MACECalculator(model_path=sys.argv[1], device='cpu', default_dtype="float32")
+from equidtb import EquiDTB, dtb_vibs
 
-xyz_pre = sys.argv[2]
-odir = sys.argv[3]
+# Model the DFTB settings belong to: 'EquiDTB26', or 'EquiDTB3' / 'EquiDTB1' (EquiDTB25)
+MODEL_TYPE = 'EquiDTB26'
+# DFTB+ keywords added to, or overriding, the defaults of MODEL_TYPE
+DFTB_KWARGS = dict()
 
-folders = sorted(listdir(xyz_pre))
-chdir(odir)
+p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+p.add_argument("model", help="EquiDTB model file, e.g. EquiDTB26/4M/DTB_qcml.model")
+p.add_argument("xyz_dir", help="directory with one .xyz file per molecule")
+p.add_argument("outdir", help="where the per-molecule folders are created")
+p.add_argument("--optimize", action=argparse.BooleanOptionalAction, default=True,
+               help="optimise the geometry before computing the modes")
+p.add_argument("--fmax", type=float, default=1e-4,
+               help="force criterion of the optimisation, eV/A (default 1e-4)")
+p.add_argument("--delta", type=float, default=0.01,
+               help="finite-difference displacement, A (default 0.01)")
+p.add_argument("--nfree", type=int, default=4, choices=(2, 4),
+               help="points per coordinate in the finite differences (default 4)")
+args = p.parse_args()
 
-for xyzfile in folders:
-  fname = xyzfile[:-4]
+calc = EquiDTB(MODEL_TYPE, model_path=args.model, **DFTB_KWARGS)
 
-  if path.exists(odir+fname) == False:
-    mkdir(odir+fname)
-  chdir(odir+fname)
-
-  atoms = read(xyz_pre+xyzfile, format='xyz')
-
-  ## set up calculator as you wish...
-  DFTBcalc = Dftb(label='current_dftb',
-                atoms=atoms,
-                Hamiltonian_SCC = 'Yes',
-                Hamiltonian_ThirdOrderFull = 'Yes',
-                Hamiltonian_SCCTolerance = '1E-6',
-                Hamiltonian_PolynomialRepulsive_ = '',
-                Hamiltonian_PolynomialRepulsive_setForAll = '{Yes}',
-                Hamiltonian_Dispersion_ = 'MBD',
-                Hamiltonian_Dispersion_KGrid = '1 1 1',
-                Hamiltonian_Dispersion_Beta = 0.83, 
-                Hamiltonian_Dispersion_NOmegaGrid = 25,
-                Hamiltonian_Dispersion_ReferenceSet = 'ts',
-                ParserOptions_ParserVersion = '13')
-
-  QMMLcalc =  ase.calculators.mixing.SumCalculator([DFTBcalc,MLcalc])
-
-  atoms.set_calculator(QMMLcalc)
-
-  try:
-    qn = BFGS(atoms, trajectory='mol.traj')
-    qn.run(fmax=0.0001, steps=4000)
-  except Exception:
-    print('|| ERROR IN INITIAL ENERGY (IO)!  for '+str(fname))
-    system('rm band.out  charges.bin  current_dftb.out  detailed.out  dftb_in.hsd  dftb_pin.hsd  geo_end.gen result.tag')
-    continue
-
-  write('opt-'+str(fname)+'.xyz', atoms)
-
-  vib = Vibrations(atoms, delta=0.01,nfree=4)
-  vib.run()
-  vib.summary()
-
-  vb_ev = vib.get_energies()
-  vb_cm = vib.get_frequencies()
-  ENE = atoms.get_total_energy()
-
-  o1 = open('modes-'+str(fname)+'.dat', 'w')
-  o1.write("{: >24}".format(fname)  +  "{: >24}".format(ENE) + "\n")
-
-  for i in range(0, len(vb_ev)):
-    o1.write("{: >24}".format(vb_ev.real[i]) + "{: >24}".format(vb_ev.imag[i]) + "{: >24}".format(vb_cm.real[i]) + "{: >24}".format(vb_cm.imag[i]) + "\n")
-
-  vib.write_jmol()
-  o1.close()
+for xyzfile in sorted(f for f in os.listdir(args.xyz_dir) if f.endswith(".xyz")):
+    name = xyzfile[:-4]
+    workdir = os.path.join(args.outdir, name)
+    modes_file = os.path.join(workdir, f"modes-{name}.dat")
+    if os.path.exists(modes_file):
+        print(f"{name}: {modes_file} exists, skipping")
+        continue
+    calc.directory = workdir          # DFTB+ files go to the molecule's folder
+    atoms = read(os.path.join(args.xyz_dir, xyzfile))
+    atoms.calc = calc
+    print(f"{name}: {'optimising, then ' if args.optimize else ''}computing vibrational modes")
+    try:
+        vib = dtb_vibs(atoms, optimize=args.optimize, fmax=args.fmax, delta=args.delta,
+                       nfree=args.nfree, directory=workdir, modes_file=modes_file, title=name)
+    except Exception:
+        # e.g. DFTB+ fails to converge: report and go on with the next molecule
+        print(f"|| ERROR for {name}, skipping:\n{traceback.format_exc()}")
+        continue
+    if args.optimize:
+        os.replace(os.path.join(workdir, "opt-mol.xyz"), os.path.join(workdir, f"opt-{name}.xyz"))
+    vib.summary()
+    vib.write_jmol()
